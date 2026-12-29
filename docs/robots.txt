@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://aashish8989.github.io/HealthTrack/sitemap.xml
