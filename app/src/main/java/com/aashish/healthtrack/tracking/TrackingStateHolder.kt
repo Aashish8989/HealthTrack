@@ -17,14 +17,36 @@ data class TrackingLiveState(
     val startedAtMillis: Long = 0L,
     val elapsedSeconds: Long = 0L,
     val distanceMeters: Float = 0f,
-    val points: List<LatLngPoint> = emptyList()
+    val points: List<LatLngPoint> = emptyList(),
+    val currentLat: Double? = null,
+    val currentLng: Double? = null,
+    val accuracyMeters: Float? = null,
+    val isLocationEnabled: Boolean = true
 )
 
 object TrackingStateHolder {
     private val _state = MutableStateFlow(TrackingLiveState())
     val state: StateFlow<TrackingLiveState> = _state.asStateFlow()
 
+    fun setLocationEnabled(enabled: Boolean) {
+        _state.update { it.copy(isLocationEnabled = enabled) }
+    }
+
+    fun updatePreviewLocation(lat: Double, lng: Double, accuracy: Float?) {
+        _state.update {
+            it.copy(
+                currentLat = lat,
+                currentLng = lng,
+                accuracyMeters = accuracy,
+                isLocationEnabled = true
+            )
+        }
+    }
+
     fun start(activityType: String) {
+        val prevLat = _state.value.currentLat
+        val prevLng = _state.value.currentLng
+        val prevAcc = _state.value.accuracyMeters
         _state.value = TrackingLiveState(
             isTracking = true,
             isPaused = false,
@@ -32,7 +54,11 @@ object TrackingStateHolder {
             startedAtMillis = System.currentTimeMillis(),
             elapsedSeconds = 0L,
             distanceMeters = 0f,
-            points = emptyList()
+            points = if (prevLat != null && prevLng != null) listOf(LatLngPoint(prevLat, prevLng)) else emptyList(),
+            currentLat = prevLat,
+            currentLng = prevLng,
+            accuracyMeters = prevAcc,
+            isLocationEnabled = _state.value.isLocationEnabled
         )
     }
 
@@ -50,12 +76,16 @@ object TrackingStateHolder {
         }
     }
 
-    fun addPoint(point: LatLngPoint, addedDistanceMeters: Float) {
+    fun addPoint(point: LatLngPoint, addedDistanceMeters: Float, accuracy: Float?) {
         _state.update {
             if (it.isTracking && !it.isPaused) {
                 it.copy(
                     distanceMeters = it.distanceMeters + addedDistanceMeters,
-                    points = it.points + point
+                    points = it.points + point,
+                    currentLat = point.lat,
+                    currentLng = point.lng,
+                    accuracyMeters = accuracy,
+                    isLocationEnabled = true
                 )
             } else {
                 it
@@ -64,6 +94,15 @@ object TrackingStateHolder {
     }
 
     fun reset() {
-        _state.value = TrackingLiveState()
+        val prevLat = _state.value.currentLat
+        val prevLng = _state.value.currentLng
+        val prevAcc = _state.value.accuracyMeters
+        val locEnabled = _state.value.isLocationEnabled
+        _state.value = TrackingLiveState(
+            currentLat = prevLat,
+            currentLng = prevLng,
+            accuracyMeters = prevAcc,
+            isLocationEnabled = locEnabled
+        )
     }
 }

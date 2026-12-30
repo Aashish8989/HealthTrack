@@ -23,6 +23,8 @@ data class MedicineEntity(
     val dosage: String,
     val hour: Int,
     val minute: Int,
+    val mealTiming: String = "AFTER_BREAKFAST",
+    val userType: String = "SELF",
     val isActive: Boolean = true
 )
 

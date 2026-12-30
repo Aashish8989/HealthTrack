@@ -40,13 +40,22 @@ class MedicineViewModel(application: Application) : AndroidViewModel(application
         initialValue = emptyList()
     )
 
-    fun addMedicine(name: String, dosage: String, hour: Int, minute: Int) {
+    fun addMedicine(
+        name: String,
+        dosage: String,
+        hour: Int,
+        minute: Int,
+        mealTiming: String,
+        userType: String
+    ) {
         viewModelScope.launch {
             val entity = MedicineEntity(
                 name = name.trim(),
                 dosage = dosage.trim(),
                 hour = hour,
                 minute = minute,
+                mealTiming = mealTiming,
+                userType = userType,
                 isActive = true
             )
             val id = dao.insertMedicine(entity)

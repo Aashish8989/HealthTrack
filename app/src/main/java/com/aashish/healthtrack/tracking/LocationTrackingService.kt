@@ -1,6 +1,7 @@
 package com.aashish.healthtrack.tracking
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -55,20 +56,33 @@ class LocationTrackingService : Service() {
             if (!state.isTracking || state.isPaused) return
 
             for (location in result.locations) {
-                if (location.hasAccuracy() && location.accuracy > 35f) continue
-
-                val prev = lastLocation
-                val deltaMeters = if (prev != null) prev.distanceTo(location) else 0f
-                if (prev != null && deltaMeters > 150f) continue
-
-                lastLocation = location
-                TrackingStateHolder.addPoint(
-                    point = LatLngPoint(location.latitude, location.longitude),
-                    addedDistanceMeters = deltaMeters
-                )
+                processLocation(location)
             }
             updateNotification()
         }
+    }
+
+    private fun processLocation(location: Location) {
+        val accuracy = if (location.hasAccuracy()) location.accuracy else null
+        TrackingStateHolder.updatePreviewLocation(location.latitude, location.longitude, accuracy)
+
+        // Allow up to 100m accuracy for initial lock, 65m for ongoing route points
+        val maxAllowedAccuracy = if (lastLocation == null) 100f else 65f
+        if (accuracy != null && accuracy > maxAllowedAccuracy) return
+
+        val prev = lastLocation
+        val deltaMeters = if (prev != null) prev.distanceTo(location) else 0f
+        if (prev != null && deltaMeters > 200f) return
+
+        // Avoid duplicate stationary jitter (< 1.5m) once initial point is recorded
+        if (prev != null && deltaMeters < 1.5f) return
+
+        lastLocation = location
+        TrackingStateHolder.addPoint(
+            point = LatLngPoint(location.latitude, location.longitude),
+            addedDistanceMeters = deltaMeters,
+            accuracy = accuracy
+        )
     }
 
     override fun onCreate() {
@@ -102,6 +116,7 @@ class LocationTrackingService : Service() {
         return START_NOT_STICKY
     }
 
+    @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
         val hasFine = ContextCompat.checkSelfPermission(
             this,
@@ -117,9 +132,27 @@ class LocationTrackingService : Service() {
             return
         }
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
-            .setMinUpdateIntervalMillis(2000L)
-            .setMinUpdateDistanceMeters(3f)
+        // Immediately request exact current fix so user doesn't wait for movement
+        fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+            .addOnSuccessListener { location ->
+                if (location != null && TrackingStateHolder.state.value.isTracking) {
+                    processLocation(location)
+                    updateNotification()
+                }
+            }
+
+        fusedLocationClient.lastLocation
+            .addOnSuccessListener { location ->
+                if (location != null && lastLocation == null && TrackingStateHolder.state.value.isTracking) {
+                    processLocation(location)
+                    updateNotification()
+                }
+            }
+
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
+            .setMinUpdateIntervalMillis(1000L)
+            .setMinUpdateDistanceMeters(0f)
+            .setWaitForAccurateLocation(false)
             .build()
 
         fusedLocationClient.requestLocationUpdates(

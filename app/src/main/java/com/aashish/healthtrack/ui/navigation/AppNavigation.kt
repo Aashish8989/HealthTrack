@@ -181,6 +181,25 @@ internal object HealthFormatters {
         "SNACK" -> "Snack"
         else -> mealType
     }
+
+    fun medicineTimingLabel(timing: String): String = when (timing) {
+        "BEFORE_BREAKFAST" -> "Before Breakfast (Morning)"
+        "AFTER_BREAKFAST" -> "After Breakfast (Morning)"
+        "BEFORE_LUNCH" -> "Before Lunch"
+        "AFTER_LUNCH" -> "After Lunch"
+        "BEFORE_DINNER" -> "Before Dinner"
+        "AFTER_DINNER" -> "After Dinner"
+        "CUSTOM" -> "Custom Time"
+        else -> timing
+    }
+
+    fun userTypeLabel(userType: String): String = when (userType) {
+        "SELF" -> "Self"
+        "PARENT" -> "Parent / Senior"
+        "CHILD" -> "Child"
+        "OTHER" -> "Other"
+        else -> userType
+    }
 }
 
 @Composable

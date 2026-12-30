@@ -1,7 +1,9 @@
 package com.aashish.healthtrack.ui.track
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,8 +36,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aashish.healthtrack.data.local.WorkoutSessionEntity
 import com.aashish.healthtrack.tracking.LatLngPoint
+import com.aashish.healthtrack.tracking.TrackingLiveState
 import com.aashish.healthtrack.ui.navigation.HealthFormatters
 import java.util.Locale
 
@@ -66,26 +72,38 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
     val context = LocalContext.current
 
     var selectedActivity by remember { mutableStateOf("WALK") }
-    var hasLocationPermission by remember {
+    var hasFineLocation by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ) == PackageManager.PERMISSION_GRANTED
+            ) == PackageManager.PERMISSION_GRANTED
         )
+    }
+    var hasAnyLocation by remember {
+        mutableStateOf(
+            hasFineLocation || ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    LaunchedEffect(hasAnyLocation) {
+        if (hasAnyLocation) {
+            viewModel.fetchCurrentExactLocation()
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        hasLocationPermission = granted
-        if (granted) {
+        val fine = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarse = result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        hasFineLocation = fine
+        hasAnyLocation = fine || coarse
+        if (hasAnyLocation) {
+            viewModel.fetchCurrentExactLocation()
             viewModel.startTracking(selectedActivity)
         }
     }
@@ -93,7 +111,16 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
-            TopAppBar(title = { Text("Track") })
+            TopAppBar(
+                title = { Text("Track") },
+                actions = {
+                    if (hasAnyLocation) {
+                        IconButton(onClick = { viewModel.fetchCurrentExactLocation() }) {
+                            Icon(Icons.Filled.MyLocation, contentDescription = "Refresh exact location")
+                        }
+                    }
+                }
+            )
         }
     ) { innerPadding ->
         LazyColumn(
@@ -106,7 +133,32 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
             item {
                 RouteCanvasCard(
                     points = liveState.points,
+                    currentLat = liveState.currentLat,
+                    currentLng = liveState.currentLng,
                     isTracking = liveState.isTracking
+                )
+            }
+
+            item {
+                ExactLocationCard(
+                    liveState = liveState,
+                    hasAnyLocation = hasAnyLocation,
+                    hasFineLocation = hasFineLocation,
+                    onRequestPreciseLocation = {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    onOpenLocationSettings = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    },
+                    onRefresh = { viewModel.fetchCurrentExactLocation() }
                 )
             }
 
@@ -158,7 +210,7 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
                         if (!liveState.isTracking) {
                             Button(
                                 onClick = {
-                                    if (hasLocationPermission) {
+                                    if (hasAnyLocation) {
                                         viewModel.startTracking(selectedActivity)
                                     } else {
                                         permissionLauncher.launch(
@@ -172,7 +224,7 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    if (hasLocationPermission) {
+                                    if (hasAnyLocation) {
                                         "Start ${if (selectedActivity == "RUN") "Run" else "Walk"}"
                                     } else {
                                         "Grant Location & Start"
@@ -228,13 +280,111 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
 }
 
 @Composable
+private fun ExactLocationCard(
+    liveState: TrackingLiveState,
+    hasAnyLocation: Boolean,
+    hasFineLocation: Boolean,
+    onRequestPreciseLocation: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Exact GPS Location",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                when {
+                    !hasAnyLocation -> {
+                        Text(
+                            text = "Location permission required",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    !liveState.isLocationEnabled -> {
+                        Text(
+                            text = "Device GPS / Location is turned off",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    liveState.currentLat != null && liveState.currentLng != null -> {
+                        val coords = String.format(
+                            Locale.getDefault(),
+                            "%.6f, %.6f",
+                            liveState.currentLat,
+                            liveState.currentLng
+                        )
+                        val acc = liveState.accuracyMeters?.let { " • ±${it.toInt()} m" } ?: ""
+                        Text(
+                            text = "$coords$acc",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        if (!hasFineLocation) {
+                            Text(
+                                text = "Approximate only — grant Precise location for exact GPS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = "Acquiring GPS fix...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
+            when {
+                !hasFineLocation -> {
+                    TextButton(onClick = onRequestPreciseLocation) {
+                        Text("Allow Precise")
+                    }
+                }
+                !liveState.isLocationEnabled -> {
+                    TextButton(onClick = onOpenLocationSettings) {
+                        Text("Turn On GPS")
+                    }
+                }
+                else -> {
+                    TextButton(onClick = onRefresh) {
+                        Text("Locate")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RouteCanvasCard(
     points: List<LatLngPoint>,
+    currentLat: Double?,
+    currentLng: Double?,
     isTracking: Boolean
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
     val startColor = MaterialTheme.colorScheme.tertiary
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    val hasPreviewDot = points.isEmpty() && currentLat != null && currentLng != null
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -311,16 +461,17 @@ private fun RouteCanvasCard(
                     val last = toOffset(points.last())
                     drawCircle(color = Color.White, radius = 8.dp.toPx(), center = last)
                     drawCircle(color = lineColor, radius = 5.dp.toPx(), center = last)
-                } else if (points.size == 1) {
+                } else if (points.size == 1 || hasPreviewDot) {
                     val center = Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(color = lineColor.copy(alpha = 0.2f), radius = 18.dp.toPx(), center = center)
                     drawCircle(color = Color.White, radius = 9.dp.toPx(), center = center)
                     drawCircle(color = lineColor, radius = 6.dp.toPx(), center = center)
                 }
             }
 
-            if (points.isEmpty()) {
+            if (points.isEmpty() && !hasPreviewDot) {
                 Text(
-                    text = if (isTracking) "Waiting for GPS signal..." else "Start a walk or run to see your live route",
+                    text = if (isTracking) "Waiting for GPS signal..." else "Grant location to see your exact position",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

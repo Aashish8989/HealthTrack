@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(entities = [UserProfileEntity::class], version = 1, exportSchema = false)
 abstract class ProfileDatabase : RoomDatabase() {
@@ -25,7 +27,7 @@ abstract class ProfileDatabase : RoomDatabase() {
     }
 }
 
-@Database(entities = [MedicineEntity::class, DoseLogEntity::class], version = 1, exportSchema = false)
+@Database(entities = [MedicineEntity::class, DoseLogEntity::class], version = 2, exportSchema = false)
 abstract class MedsDatabase : RoomDatabase() {
     abstract fun medsDao(): MedsDao
 
@@ -33,13 +35,23 @@ abstract class MedsDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: MedsDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE medicines ADD COLUMN mealTiming TEXT NOT NULL DEFAULT 'AFTER_BREAKFAST'")
+                db.execSQL("ALTER TABLE medicines ADD COLUMN userType TEXT NOT NULL DEFAULT 'SELF'")
+            }
+        }
+
         fun getInstance(context: Context): MedsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     MedsDatabase::class.java,
                     "healthtrack_meds.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
